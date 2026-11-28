@@ -32,3 +32,26 @@ A 已完成数据、标签、特征、发动机分组、重复抽样、端点评
 | [逐次指标](results/metrics.csv) · [A2 汇总](results/target_only_summary.csv) | A1 两个测试评价和 A2 30 次测试结果 |
 | [A1 预测](results/predictions/source_only.csv) · [A2 预测](results/predictions/target_only.csv) | 共用字段 `strategy,eval_subset,budget,repeat,engine_id,cycle,y_true,y_pred`。A1 的预算和重复号为空。 |
 | [基线汇报说明](baseline_report.md) · [完整运行记录](results/run_info.json) | 结果读法、数据与依赖版本、配置和名单指纹 |
+
+## A 的 Appendix 源代码
+
+以下是 A 实际运行的完整源码范围，版本对应[已验收基线提交](https://github.com/kanekikenny/dsc5001-cmapss-rul/commit/6dea17b11a9b79a2fcb20cae10c9c3cd3cf69354)。交接更新见[工作分支](https://github.com/kanekikenny/dsc5001-cmapss-rul/tree/dsc5001/member-a-baselines)。合并团队附录时保留文件路径和完整源码。B 的联合训练与分析以其实际运行的代码为准。
+
+| 源码 | A 实验中的作用 |
+| --- | --- |
+| [`scripts/inspect_cmapss_source.py`](scripts/inspect_cmapss_source.py) | 下载或复用 NASA 档案，检查压缩包，解包并记录数据来源、校验值和结构。 |
+| [`scripts/cmapss_common.py`](scripts/cmapss_common.py) | 由运行入口导入，处理输入文件 SHA-256、轨迹和 RUL 标签、历史特征、抽样名单、随机森林和端点评价。 |
+| [`scripts/run_baselines.py`](scripts/run_baselines.py) | 运行小实验和 A1、A2 正式基线，生成逐台预测、逐次指标和 A2 汇总。 |
+| [`scripts/verify_results.py`](scripts/verify_results.py) | 独立核对原始数据、抽样分组和测试覆盖，复算指标及汇总，并比较复跑文件。 |
+
+复现时同时参考[运行配置](config/experiment.json)和[依赖版本](requirements.txt)。
+
+## Canvas 提交入口
+
+团队已确认以下入口。具体文件名和上传方式以各作业详情页为准。
+
+| Canvas 入口 | 团队材料 |
+| --- | --- |
+| `Project Slides` | 最终幻灯片 |
+| `Project Presentation` | 汇报录像 |
+| `Appendix` | 项目使用的源代码附录 |

@@ -14,11 +14,17 @@ $python = ".\.venv\Scripts\python.exe"
 
 ## 数据获取与校验
 
-[数据下载与核验脚本](scripts/inspect_cmapss_source.py) 将压缩包和解包文件保存在 `data/raw/cmapss/`，并写入[数据核验摘要](data/cmapss_source_summary.json)。脚本复用本地压缩包，缺少压缩包时从 NASA 链接获取。执行下载脚本后，可用 PowerShell 重算压缩包的 SHA-256。实验运行器按配置校验所用原始文本文件的 SHA-256。
+[数据下载与核验脚本](scripts/inspect_cmapss_source.py) 从 NASA 获取数据，将压缩包和解包文件保存在 `data/raw/cmapss/`，并写入[数据核验摘要](data/cmapss_source_summary.json)。已有可读的外层压缩包时，脚本直接复用。若手动下载，将外层压缩包保存为 `data/raw/cmapss/NASA_Turbofan_Engine_Degradation.zip`，再运行脚本解包。以下命令列出两个压缩包的 SHA-256 供对照，并逐一检查配置记录的六个原始文本文件。[NASA 下载](https://phm-datasets.s3.amazonaws.com/NASA/6.+Turbofan+Engine+Degradation+Simulation+Data+Set.zip)
 
 ```powershell
 & $python scripts/inspect_cmapss_source.py
 Get-FileHash -Algorithm SHA256 -LiteralPath data/raw/cmapss/NASA_Turbofan_Engine_Degradation.zip,data/raw/cmapss/CMAPSSData.zip
+$config = Get-Content -Raw -LiteralPath config/experiment.json | ConvertFrom-Json
+foreach ($entry in $config.data_sha256.PSObject.Properties) {
+    $path = Join-Path data/raw/cmapss $entry.Name
+    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $path -ErrorAction Stop).Hash
+    if ($hash -ne $entry.Value) { throw "SHA-256 mismatch: $path" }
+}
 ```
 
 | 压缩包 | 核对用 SHA-256 |
@@ -68,7 +74,7 @@ $replayed = (Get-FileHash -Algorithm SHA256 tmp/replay_manifest.csv).Hash
 if ($original -ne $replayed) { throw "Replayed sample manifest SHA-256 differs." }
 ```
 
-## 结果与队友交接
+## 结果文件
 
 | 路径 | 用途 |
 | --- | --- |
@@ -83,7 +89,17 @@ if ($original -ne $replayed) { throw "Replayed sample manifest SHA-256 differs."
 | [基线汇报说明](baseline_report.md) | 结果读法、关键数值和适用范围 |
 | [任务分工](agent.md) · [进度](progress.md) | 实验分工、正式配置和验收记录 |
 
-1. 用 `read_target_samples()` 读取固定名单，按 `budget` 和 `repeat` 筛出同一组。验证拟合使用目标域名单中的 `role=train`，然后用 `validation_endpoints()` 在 `role=validation` 的发动机上评价。
-2. 用 `load_trajectories()` 和 `training_arrays()` 生成共用模型输入。正式联合拟合使用 FD001 官方训练集和该组全部入选的 FD002 发动机。`new_model(config)` 创建 A 使用的随机森林。
-3. 用 `official_endpoints()` 对齐 FD002 测试真值，调用 `predict_endpoints()` 和 `metrics_for()` 导出同口径的预测及指标。预测字段为 `strategy,eval_subset,budget,repeat,engine_id,cycle,y_true,y_pred`。
-4. 对同档、同次的 MAE 和 RMSE 分别计算 A2 误差减去联合方案误差，保留正负方向。A1 的 FD002 误差作为固定参考。
+## B 接手
+
+1. 按[数据获取与校验](#数据获取与校验)下载并核对原始数据。直接使用已交付的 [A 基线指标](results/metrics.csv)。如需检查基线，运行 `& $python scripts/verify_results.py --phase full --output results`，从现有预测复算指标。
+
+2. 从同在 `scripts/` 下的 `cmapss_common.py` 导入共用函数。`read_target_samples()` 默认读取[固定名单](data/splits/fd002_target_samples.csv)，按 `budget,repeat` 筛出该组的 `engine_id,role`。验证时，FD001 训练轨迹与目标域的 `role=train` 轨迹用于拟合，`role=validation` 轨迹用于评价。
+
+3. 将[实验配置](config/experiment.json)读为 `config`。用 `load_trajectories(RAW_DIR, subset, split, config["features"]["window"])` 读取轨迹，返回按发动机编号索引的字典。正式拟合时，将 FD001 训练轨迹与该组全部入选的 FD002 轨迹合成列表，交给 `training_arrays(trajectories)` 取 `X, y`，调用 `new_model(config).fit(X, y)`。如需验证，将 FD002 训练轨迹字典 `target` 和验证发动机编号 `val_ids` 传给 `validation_endpoints(target, val_ids, config["validation_cutoff_fraction"])` 获得验证端点。
+
+4. 用 `official_endpoints(RAW_DIR, "FD002", target_test)` 获得 259 台官方测试发动机的末周期及真值，`target_test` 为 FD002 的 `test` 轨迹字典。逐组用 `predict_endpoints(model, endpoints, "source_target", "FD002", budget, repeat)` 生成预测，再用 `metrics_for(rows)` 计算该组指标。汇齐 30 组后分别调用一次 `write_csv(path, fields, rows)`，写入两个文件。
+
+   - `results/predictions/source_target.csv` 用 `PREDICTION_FIELDS`，字段为 `strategy,eval_subset,budget,repeat,engine_id,cycle,y_true,y_pred`。
+   - `results/source_target_metrics.csv` 用 `METRIC_FIELDS`，字段为 `strategy,eval_subset,budget,repeat,n_engines,mae,rmse`。
+
+5. 从 `results/metrics.csv` 筛出 `strategy=target_only`、`eval_subset=FD002` 的 30 行。确认它们和联合方案的 FD002 指标具有相同且各自唯一的 `(budget, repeat)`，再按这两个字段一对一合并。逐组分别计算 `A2 MAE − 联合 MAE` 和 `A2 RMSE − 联合 RMSE`。正值表示误差降低。A1 的 FD002 指标作为固定参照。
